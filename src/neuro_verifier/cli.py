@@ -9,6 +9,7 @@ from pathlib import Path
 
 from neuro_verifier.agent import NeuroVerifierAgent
 from neuro_verifier.config import load_settings
+from neuro_verifier.tracing import flush_sentry
 
 
 def _print_result(data: dict) -> None:
@@ -69,7 +70,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     agent = NeuroVerifierAgent(settings=settings)
-    result = agent.verify(claim=args.claim, session_id=args.session, mode=args.mode)
+    try:
+        result = agent.verify(claim=args.claim, session_id=args.session, mode=args.mode)
+    finally:
+        # Make sure queued envelopes are sent before the process exits
+        flush_sentry(timeout=10.0)
     payload = result.to_dict()
     if args.as_json:
         print(json.dumps(payload, indent=2))
