@@ -1,0 +1,32 @@
+[
+  {
+    "id": "hopfield-capacity-true",
+    "expected_verdict": "verified",
+    "category": "associative_memory",
+    "claim": "In a standard fully connected Hopfield network with Hebbian learning on N unbiased random binary patterns, the critical storage capacity for recall with small error is approximately p_max = 0.138 * N."
+  },
+  {
+    "id": "hopfield-capacity-false",
+    "expected_verdict": "refuted",
+    "category": "associative_memory",
+    "claim": "A standard fully connected Hopfield network trained with the outer-product Hebbian rule can reliably store and retrieve p = 0.5 * N random unbiased binary patterns with near-zero retrieval error."
+  },
+  {
+    "id": "lif-firing-rate-true",
+    "expected_verdict": "verified",
+    "category": "single_neuron",
+    "claim": "For a leaky integrate-and-fire neuron with membrane time constant tau_m, resistance R, resting and reset potential V_rest = V_reset = 0, threshold V_th, refractory period t_ref, and constant input current I > V_th / R, the steady-state firing rate is f(I) = 1 / (t_ref + tau_m * ln((R * I) / (R * I - V_th)))."
+  },
+  {
+    "id": "diluted-hopfield-scaling",
+    "expected_verdict": "verified",
+    "category": "diluted_topology",
+    "claim": "In an asymmetrically randomly diluted Hopfield network where each neuron receives C = c * N random synapses (with c small and C large), the critical storage capacity scales linearly with the average number of synapses per neuron C rather than total neuron count N, approaching p_max = (2 / pi) * C in the extreme dilution limit."
+  },
+  {
+    "id": "hebbian-stability-false",
+    "expected_verdict": "refuted",
+    "category": "synaptic_plasticity",
+    "claim": "Unconstrained linear Hebbian learning dw/dt = eta * y * x with y = w^T x and positive learning rate eta naturally converges to a finite unit-norm principal component vector without any weight normalization or decay term."
+  }
+]
