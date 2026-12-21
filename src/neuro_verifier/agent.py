@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -135,6 +136,34 @@ class NeuroVerifierAgent:
             self._client = genai.Client(api_key=self.settings.gemini_api_key)
         return self._client
 
+    def _call_model_with_retry(
+        self,
+        contents: list[types.Content],
+        system_prompt: str,
+        gemini_tools: list[types.Tool],
+        max_attempts: int = 3,
+    ) -> Any:
+        last_exc: Exception | None = None
+        for attempt in range(max_attempts):
+            try:
+                return self.client.models.generate_content(
+                    model=self.settings.gemini_model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt,
+                        tools=gemini_tools,
+                        temperature=0.0,
+                    ),
+                )
+            except Exception as exc:
+                last_exc = exc
+                msg = str(exc)
+                transient = any(code in msg for code in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED"))
+                if not transient or attempt == max_attempts - 1:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+        raise last_exc  # type: ignore[misc]
+
     def verify(
         self,
         claim: str,
@@ -182,14 +211,10 @@ class NeuroVerifierAgent:
                     input_messages=sentry_messages,
                     temperature=0.0,
                 ) as (chat_span, chat_record):
-                    response = self.client.models.generate_content(
-                        model=self.settings.gemini_model,
+                    response = self._call_model_with_retry(
                         contents=contents,
-                        config=types.GenerateContentConfig(
-                            system_instruction=system_prompt,
-                            tools=gemini_tools,
-                            temperature=0.0,
-                        ),
+                        system_prompt=system_prompt,
+                        gemini_tools=gemini_tools,
                     )
                     candidate = response.candidates[0]
                     model_parts = list(candidate.content.parts or [])

@@ -177,6 +177,7 @@ class AgentTracer:
                     span.status = "error"
                     span.set_attribute("error.type", type(exc).__name__)
                     span.set_attribute("sentry.status.message", repr(exc))
+                    record.attributes["sentry.status.message"] = _truncate(repr(exc), 1000)
                     raise
                 finally:
                     elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
@@ -238,6 +239,7 @@ class AgentTracer:
                 span.status = "error"
                 span.set_attribute("error.type", type(exc).__name__)
                 span.set_attribute("sentry.status.message", repr(exc))
+                record.attributes["sentry.status.message"] = _truncate(repr(exc), 1000)
                 raise
             finally:
                 elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
