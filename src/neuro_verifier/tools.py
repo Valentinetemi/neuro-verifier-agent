@@ -296,12 +296,47 @@ def check_symbolic_math(
         }
 
 
+def _search_crossref(query: str, clamped: int, timeout_sec: float) -> list[dict[str, Any]]:
+    url = "https://api.crossref.org/works"
+    params = {"query": query.strip(), "rows": clamped}
+    headers = {"User-Agent": "neuro-verifier-agent/0.1 (computational neuroscience verifier)"}
+    resp = requests.get(url, params=params, headers=headers, timeout=timeout_sec)
+    resp.raise_for_status()
+    items = resp.json().get("message", {}).get("items", [])
+    papers: list[dict[str, Any]] = []
+    for item in items[:clamped]:
+        titles = item.get("title") or []
+        title = titles[0] if titles else "Untitled"
+        authors = []
+        for a in (item.get("author") or [])[:4]:
+            full = " ".join(part for part in [a.get("given", ""), a.get("family", "")] if part).strip()
+            if full:
+                authors.append(full)
+        issued = (item.get("issued") or {}).get("date-parts") or [[]]
+        year = issued[0][0] if issued and issued[0] else None
+        doi_raw = item.get("DOI")
+        doi = f"https://doi.org/{doi_raw}" if doi_raw else None
+        containers = item.get("container-title") or []
+        papers.append(
+            {
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "doi": doi,
+                "url": item.get("URL") or doi,
+                "cited_by_count": item.get("is-referenced-by-count", 0),
+                "venue": containers[0] if containers else None,
+            }
+        )
+    return papers
+
+
 def search_literature(
     query: str,
     max_results: int = 3,
     timeout_sec: float = 10.0,
 ) -> dict[str, Any]:
-    """Query OpenAlex for real neuroscience literature."""
+    """Query OpenAlex for real neuroscience literature with backoff and Crossref fallback."""
     if not query or not query.strip():
         return {
             "ok": False,
@@ -319,18 +354,40 @@ def search_literature(
     }
     headers = {"User-Agent": "neuro-verifier-agent/0.1 (computational neuroscience verifier)"}
 
-    try:
-        resp = requests.get(url, params=params, headers=headers, timeout=timeout_sec)
-        resp.raise_for_status()
-        payload = resp.json()
-    except Exception as exc:
-        return {
-            "ok": False,
-            "query": query,
-            "papers": [],
-            "error_type": "LiteratureLookupError",
-            "error": f"OpenAlex request failed: {exc}",
-        }
+    payload: dict[str, Any] | None = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            resp = requests.get(url, params=params, headers=headers, timeout=timeout_sec)
+            if resp.status_code == 429 and attempt == 0:
+                time.sleep(0.6)
+                continue
+            resp.raise_for_status()
+            payload = resp.json()
+            break
+        except Exception as exc:
+            last_exc = exc
+            break
+
+    if payload is None:
+        # Fall back to Crossref when OpenAlex throttles anonymous requests
+        try:
+            fallback_papers = _search_crossref(query, clamped, timeout_sec)
+            return {
+                "ok": True,
+                "query": query,
+                "source": "crossref_fallback",
+                "count": len(fallback_papers),
+                "papers": fallback_papers,
+            }
+        except Exception:
+            return {
+                "ok": False,
+                "query": query,
+                "papers": [],
+                "error_type": "LiteratureLookupError",
+                "error": f"OpenAlex request failed: {last_exc}",
+            }
 
     papers: list[dict[str, Any]] = []
     for work in payload.get("results", [])[:clamped]:
@@ -358,16 +415,29 @@ def search_literature(
     return {
         "ok": True,
         "query": query,
+        "source": "openalex",
         "count": len(papers),
         "papers": papers,
     }
+
+
+def _format_citation(entry: Any) -> str:
+    if isinstance(entry, dict):
+        authors = entry.get("authors") or []
+        author_str = ", ".join(str(a) for a in authors[:3]) if isinstance(authors, list) else str(authors)
+        year = entry.get("year")
+        title = entry.get("title") or ""
+        doi = entry.get("doi") or entry.get("url") or ""
+        parts = [p for p in [author_str, f"({year})" if year else "", title, doi] if p]
+        return " ".join(parts).strip()
+    return str(entry).strip()
 
 
 def record_verdict(
     verdict: str,
     summary: str,
     key_numbers: dict[str, Any] | None = None,
-    citations: list[str] | None = None,
+    citations: list[Any] | None = None,
 ) -> dict[str, Any]:
     """Validate and structure the final verification verdict."""
     normalized = (verdict or "").strip().lower()
@@ -377,12 +447,13 @@ def record_verdict(
             "error_type": "VerdictValidationError",
             "error": f"Verdict must be one of {sorted(VALID_VERDICTS)}, got {verdict!r}.",
         }
+    formatted_citations = [c for c in (_format_citation(item) for item in (citations or [])) if c]
     return {
         "ok": True,
         "verdict": normalized,
         "summary": (summary or "").strip(),
         "key_numbers": key_numbers or {},
-        "citations": [str(c) for c in (citations or []) if str(c).strip()],
+        "citations": formatted_citations,
     }
 
 
