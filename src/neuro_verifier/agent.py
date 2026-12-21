@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ You have four tools:
 4. record_verdict: record your final verdict (verified, refuted, or needs_revision) with summary, key_numbers, and real citations.
 
 Always run at least one computational check (simulation or symbolic math) and one literature search.
+Make simulations thorough and high resolution: use large networks (for example N of 1000 or more),
+many trials per point, and a dense sweep over parameter values so the measured numbers are reliable.
 Never fabricate papers, DOIs, or numbers. Only cite papers returned by search_literature.
 Finish every run by calling record_verdict."""
 
@@ -69,6 +72,8 @@ class VerificationResult:
                 "model_calls": self.trace.model_calls,
                 "tool_calls": self.trace.tool_calls,
                 "tool_failures": self.trace.tool_failures,
+                "exceptions_captured": self.trace.exceptions_captured,
+                "trace_id": self.trace.trace_id,
                 "input_tokens": self.trace.input_tokens,
                 "output_tokens": self.trace.output_tokens,
                 "reasoning_tokens": self.trace.reasoning_tokens,
@@ -197,6 +202,10 @@ class NeuroVerifierAgent:
         verdict_payload: dict[str, Any] | None = None
         last_assistant_text = ""
         tool_cache: dict[str, dict[str, Any]] = {}
+        # Baseline runs exhaustive simulations under a tight budget, so slow ones time out
+        sim_timeout = self.settings.simulation_timeout_sec
+        if mode == "baseline":
+            sim_timeout = min(sim_timeout, float(os.environ.get("BASELINE_SIMULATION_TIMEOUT_SEC", "0.6")))
 
         with tracer.invoke_agent(
             system_instructions=system_prompt,
@@ -286,12 +295,15 @@ class NeuroVerifierAgent:
                             raw_result = dispatch_tool(
                                 name=tool_name,
                                 arguments=tool_args,
-                                simulation_timeout_sec=self.settings.simulation_timeout_sec,
+                                simulation_timeout_sec=sim_timeout,
                             )
                             if mode == "optimized" and raw_result.get("ok") and tool_name in {"search_literature", "check_symbolic_math"}:
                                 tool_cache[cache_key] = raw_result
 
                         tracer.record_tool_result(tool_span, tool_record, raw_result)
+                        if mode == "baseline" and tool_record.status == "error":
+                            # Baseline reports every tool failure to Sentry Issues
+                            tracer.capture_tool_failure(tool_record)
 
                     if tool_name == "record_verdict" and raw_result.get("ok"):
                         verdict_payload = raw_result
@@ -345,7 +357,7 @@ class NeuroVerifierAgent:
                 ),
             )
 
-        flush_sentry()
+        flush_sentry(timeout=10.0)
         return VerificationResult(
             session_id=sid,
             claim=claim,
