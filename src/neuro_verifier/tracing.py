@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from contextlib import contextmanager
@@ -33,12 +34,13 @@ def init_sentry(settings: Settings) -> bool:
         environment=settings.sentry_environment,
         traces_sample_rate=settings.sentry_traces_sample_rate,
         data_collection={"gen_ai": {"inputs": True, "outputs": True}},
+        debug=os.environ.get("SENTRY_DEBUG", "").lower() in {"1", "true", "yes"},
     )
     _sentry_initialized = True
     return True
 
 
-def flush_sentry(timeout: float = 2.0) -> None:
+def flush_sentry(timeout: float = 10.0) -> None:
     if _sentry_initialized:
         sentry_sdk.flush(timeout=timeout)
 
@@ -88,6 +90,8 @@ class RunTrace:
     model_latency_ms: float = 0.0
     tool_latency_ms: float = 0.0
     model_calls: int = 0
+    trace_id: str | None = None
+    exceptions_captured: int = 0
     tool_calls: int = 0
     tool_failures: int = 0
     spans: list[SpanRecord] = field(default_factory=list)
@@ -108,10 +112,16 @@ class RunTrace:
             "model_latency_ms": round(self.model_latency_ms, 2),
             "tool_latency_ms": round(self.tool_latency_ms, 2),
             "model_calls": self.model_calls,
+            "trace_id": self.trace_id,
+            "exceptions_captured": self.exceptions_captured,
             "tool_calls": self.tool_calls,
             "tool_failures": self.tool_failures,
             "spans": [s.to_dict() for s in self.spans],
         }
+
+
+class ToolFailure(Exception):
+    """Raised view of a failed tool result so Sentry records it as an issue."""
 
 
 class AgentTracer:
@@ -146,6 +156,9 @@ class AgentTracer:
             "sentry.op": "gen_ai.invoke_agent",
             "gen_ai.operation.name": "invoke_agent",
             "gen_ai.agent.name": AGENT_NAME,
+            "gen_ai.provider.name": "gcp.gemini",
+            "gen_ai.system": "gcp.gemini",
+            "gen_ai.request.model": self.run_trace.model,
             "gen_ai.pipeline.name": PIPELINE_NAME,
             "gen_ai.conversation.id": self.run_trace.session_id,
             "gen_ai.system_instructions": _truncate(system_instructions, 4000),
@@ -163,16 +176,20 @@ class AgentTracer:
         self.run_trace.spans.append(record)
 
         with sentry_sdk.isolation_scope() as scope:
+            # Each verification run gets its own trace id
+            sentry_sdk.traces.new_trace()
             scope.set_conversation_id(self.run_trace.session_id)
             scope.set_tag("neuro_verifier.mode", self.run_trace.mode)
             with sentry_sdk.start_span(
                 name=f"invoke_agent {AGENT_NAME}",
                 attributes=attrs,
             ) as span:
+                self.run_trace.trace_id = getattr(span, "trace_id", None)
                 try:
                     yield span
                 except Exception as exc:
                     record.status = "error"
+                    self.capture_agent_exception(exc)
                     record.error_type = type(exc).__name__
                     span.status = "error"
                     span.set_attribute("error.type", type(exc).__name__)
@@ -211,6 +228,7 @@ class AgentTracer:
             "sentry.op": "gen_ai.chat",
             "gen_ai.operation.name": "chat",
             "gen_ai.provider.name": "gcp.gemini",
+            "gen_ai.system": "gcp.gemini",
             "gen_ai.request.model": model,
             "gen_ai.agent.name": AGENT_NAME,
             "gen_ai.pipeline.name": PIPELINE_NAME,
@@ -340,6 +358,19 @@ class AgentTracer:
             error_type = str(result.get("error_type") or "ToolExecutionError")
             error_message = str(result.get("error") or result.get("stderr") or "Tool returned error")
             self.mark_tool_error(span, record, error_type, error_message)
+
+    def capture_agent_exception(self, exc: BaseException) -> str | None:
+        """Send an exception to Sentry while the agent span is active so it links to the trace."""
+        self.run_trace.exceptions_captured += 1
+        if not _sentry_initialized:
+            return None
+        return sentry_sdk.capture_exception(exc)
+
+    def capture_tool_failure(self, record: SpanRecord) -> str | None:
+        error_type = record.error_type or "ToolExecutionError"
+        message = str(record.attributes.get("sentry.status.message") or "Tool returned error")
+        failure = ToolFailure(f"{record.name} failed with {error_type}: {message}")
+        return self.capture_agent_exception(failure)
 
     def mark_tool_error(
         self,
