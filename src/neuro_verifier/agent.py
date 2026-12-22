@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 import uuid
 from dataclasses import dataclass
@@ -29,8 +28,6 @@ You have four tools:
 4. record_verdict: record your final verdict (verified, refuted, or needs_revision) with summary, key_numbers, and real citations.
 
 Always run at least one computational check (simulation or symbolic math) and one literature search.
-Make simulations thorough and high resolution: use large networks (for example N of 1000 or more),
-many trials per point, and a dense sweep over parameter values so the measured numbers are reliable.
 Never fabricate papers, DOIs, or numbers. Only cite papers returned by search_literature.
 Finish every run by calling record_verdict."""
 
@@ -202,10 +199,6 @@ class NeuroVerifierAgent:
         verdict_payload: dict[str, Any] | None = None
         last_assistant_text = ""
         tool_cache: dict[str, dict[str, Any]] = {}
-        # Baseline runs exhaustive simulations under a tight budget, so slow ones time out
-        sim_timeout = self.settings.simulation_timeout_sec
-        if mode == "baseline":
-            sim_timeout = min(sim_timeout, float(os.environ.get("BASELINE_SIMULATION_TIMEOUT_SEC", "0.6")))
 
         with tracer.invoke_agent(
             system_instructions=system_prompt,
@@ -295,7 +288,7 @@ class NeuroVerifierAgent:
                             raw_result = dispatch_tool(
                                 name=tool_name,
                                 arguments=tool_args,
-                                simulation_timeout_sec=sim_timeout,
+                                simulation_timeout_sec=self.settings.simulation_timeout_sec,
                             )
                             if mode == "optimized" and raw_result.get("ok") and tool_name in {"search_literature", "check_symbolic_math"}:
                                 tool_cache[cache_key] = raw_result
