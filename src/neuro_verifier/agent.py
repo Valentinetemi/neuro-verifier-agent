@@ -19,6 +19,8 @@ from neuro_verifier.tools import (
 )
 from neuro_verifier.tracing import AgentTracer, RunTrace, flush_sentry, init_sentry
 
+MODES = ("baseline", "batched_only", "optimized")
+
 BASELINE_SYSTEM_PROMPT = """You are a computational neuroscience verification agent.
 Given a scientific claim or equation, verify it using your tools before reaching a verdict.
 You have four tools:
@@ -173,12 +175,14 @@ class NeuroVerifierAgent:
         mode: str = "optimized",
         max_steps: int | None = None,
     ) -> VerificationResult:
-        if mode not in {"baseline", "optimized"}:
-            raise ValueError(f"Unsupported mode {mode!r}; use 'baseline' or 'optimized'.")
+        if mode not in MODES:
+            raise ValueError(f"Unsupported mode {mode!r}; use one of {', '.join(MODES)}.")
 
-        sid = session_id or f"neuro-{uuid.uuid4().hex[:12]}"
-        system_prompt = OPTIMIZED_SYSTEM_PROMPT if mode == "optimized" else BASELINE_SYSTEM_PROMPT
-        step_limit = max_steps or (self.settings.max_agent_steps if mode == "optimized" else 10)
+        sid = session_id or f"ablation-{mode}-{uuid.uuid4().hex[:12]}"
+        # batched_only shares the optimized prompt and caching, only compaction differs
+        guided = mode in {"batched_only", "optimized"}
+        system_prompt = OPTIMIZED_SYSTEM_PROMPT if guided else BASELINE_SYSTEM_PROMPT
+        step_limit = max_steps or (self.settings.max_agent_steps if guided else 10)
         gemini_tools = _build_gemini_tools()
 
         sentry_messages: list[dict[str, Any]] = [
@@ -281,7 +285,7 @@ class NeuroVerifierAgent:
                         tool_description=TOOL_DESCRIPTION_MAP.get(tool_name, ""),
                         tool_arguments=tool_args,
                     ) as (tool_span, tool_record):
-                        if mode == "optimized" and tool_name in {"search_literature", "check_symbolic_math"} and cache_key in tool_cache:
+                        if guided and tool_name in {"search_literature", "check_symbolic_math"} and cache_key in tool_cache:
                             raw_result = dict(tool_cache[cache_key])
                             raw_result["cached"] = True
                         else:
@@ -290,12 +294,12 @@ class NeuroVerifierAgent:
                                 arguments=tool_args,
                                 simulation_timeout_sec=self.settings.simulation_timeout_sec,
                             )
-                            if mode == "optimized" and raw_result.get("ok") and tool_name in {"search_literature", "check_symbolic_math"}:
+                            if guided and raw_result.get("ok") and tool_name in {"search_literature", "check_symbolic_math"}:
                                 tool_cache[cache_key] = raw_result
 
                         tracer.record_tool_result(tool_span, tool_record, raw_result)
-                        if mode == "baseline" and tool_record.status == "error":
-                            # Baseline reports every tool failure to Sentry Issues
+                        if tool_record.status == "error":
+                            # Every real tool failure goes to Sentry Issues linked to this trace
                             tracer.capture_tool_failure(tool_record)
 
                     if tool_name == "record_verdict" and raw_result.get("ok"):

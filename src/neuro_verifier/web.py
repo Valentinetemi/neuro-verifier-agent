@@ -20,7 +20,7 @@ BENCHMARK_PATH = Path(__file__).resolve().parents[2] / "benchmarks" / "claims.js
 
 class VerifyRequest(BaseModel):
     claim: str = Field(..., min_length=5, max_length=2000)
-    mode: str = Field(default="optimized", pattern="^(baseline|optimized)$")
+    mode: str = Field(default="optimized", pattern="^(baseline|batched_only|optimized)$")
     session_id: str | None = None
 
 
@@ -206,6 +206,7 @@ HTML_PAGE = """<!DOCTYPE html>
     <div class="row">
       <select id="mode">
         <option value="optimized">optimized</option>
+        <option value="batched_only">batched_only</option>
         <option value="baseline">baseline</option>
       </select>
       <input id="session" type="text" placeholder="Optional session id">

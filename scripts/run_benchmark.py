@@ -1,4 +1,4 @@
-"""Benchmark runner for NeuroVerifier Agent across baseline and optimized modes."""
+"""Benchmark runner for NeuroVerifier Agent across baseline, batched_only, and optimized modes."""
 
 from __future__ import annotations
 
@@ -40,13 +40,13 @@ def run(mode: str, claim_ids: list[str] | None, limit: int | None) -> int:
     if limit is not None:
         claims = claims[:limit]
 
-    modes = ["baseline", "optimized"] if mode == "compare" else [mode]
+    modes = ["baseline", "batched_only", "optimized"] if mode == "compare" else [mode]
     agent = NeuroVerifierAgent(settings=load_settings())
     rows: list[dict] = []
 
     for m in modes:
         for item in claims:
-            session_id = f"bench-{m}-{item['id']}"
+            session_id = f"ablation-{m}-{item['id']}"
             result = agent.verify(claim=item["claim"], session_id=session_id, mode=m)
             t = result.trace
             rows.append(
@@ -68,7 +68,7 @@ def run(mode: str, claim_ids: list[str] | None, limit: int | None) -> int:
     _print_table(rows)
 
     if mode == "compare":
-        for m in ["baseline", "optimized"]:
+        for m in ["baseline", "batched_only", "optimized"]:
             sub = [r for r in rows if r["mode"] == m]
             if not sub:
                 continue
@@ -85,7 +85,7 @@ def run(mode: str, claim_ids: list[str] | None, limit: int | None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run computational neuroscience benchmark claims.")
-    parser.add_argument("--mode", choices=["baseline", "optimized", "compare"], default="optimized")
+    parser.add_argument("--mode", choices=["baseline", "batched_only", "optimized", "compare"], default="optimized")
     parser.add_argument("--claims", nargs="*", default=None, help="Specific claim IDs to run")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of claims")
     args = parser.parse_args()

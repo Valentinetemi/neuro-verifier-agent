@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
 
     verify_p = sub.add_parser("verify", help="Verify a computational neuroscience claim")
     verify_p.add_argument("claim", help="Claim or equation to verify")
-    verify_p.add_argument("--mode", choices=["baseline", "optimized"], default="optimized")
+    verify_p.add_argument("--mode", choices=["baseline", "batched_only", "optimized"], default="optimized")
     verify_p.add_argument("--session", default=None, help="Conversation session id")
     verify_p.add_argument("--json", action="store_true", dest="as_json", help="Print JSON output")
 
